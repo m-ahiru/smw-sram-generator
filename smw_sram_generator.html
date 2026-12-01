@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SMW SRAM Generator</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Rubik:wght@400;500;700&display=swap">
+<style>
+/* VOICE: short, playful, but a tool: done in 10 seconds
+   IDEA: a SNES file select screen framed by the overworld border
+   PICTURE: a small overworld whose paths and levels unlock on Generate
+   COLOUR and TYPE: overworld sand, earth brown, Mario red accent; Pixelify Sans titles, Rubik text
+   LAYOUT: one calm column: picture/dropzone on top, options below, big Generate button */
+:root{color-scheme:light dark;
+ --bg:light-dark(#f1dcac,#17120d);--frame:light-dark(#e3c486,#241b13);--card:light-dark(#fffaf0,#2c2219);
+ --ink:light-dark(#2a1c10,#f6ead2);--soft:light-dark(#6d5640,#c5b293);--line:light-dark(#d2b47a,#4a3a2a);
+ --red:#d82a1e;--redd:#a81a12;--sea:light-dark(#4aa3d8,#2a5f86);--land:light-dark(#86c45a,#4f7d36);--path:light-dark(#f4e3b5,#d8c08a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Rubik,system-ui,sans-serif;overflow-x:clip;
+ background-image:radial-gradient(var(--line) 1.5px,transparent 1.6px);background-size:22px 22px}
+.wrap{max-width:720px;margin:0 auto;padding:clamp(20px,4vw,48px) max(4vw,14px) 48px}
+h1{font:700 clamp(32px,6vw,46px)/1.05 "Pixelify Sans",monospace;margin:0 0 8px;text-wrap:balance}
+.sub{margin:0 0 22px;color:var(--soft);max-width:60ch}
+.card{background:var(--card);border:3px solid var(--ink);border-radius:14px;box-shadow:6px 6px 0 var(--ink);overflow:hidden}
+.drop{position:relative;display:block;cursor:pointer;border-bottom:3px solid var(--ink);background:var(--sea)}
+.drop svg{display:block;width:100%;height:auto}
+.drop input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.drop:focus-within{outline:4px solid var(--red);outline-offset:-4px}
+.drop.over{filter:brightness(1.08)}
+.badge{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:var(--card);color:var(--ink);border:3px solid var(--ink);
+ border-radius:10px;padding:8px 16px;font-weight:700;white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis;box-shadow:3px 3px 0 var(--ink)}
+.body{padding:20px clamp(16px,3vw,26px) 24px;display:grid;gap:18px}
+.row{display:grid;gap:8px}
+.lbl{font-weight:700}
+.hint{font-size:14px;color:var(--soft);margin:0}
+.seg{display:flex;flex-wrap:wrap;gap:8px}
+.seg button{flex:1 1 90px;min-height:44px;font:500 16px Rubik,sans-serif;color:var(--ink);background:var(--frame);border:2px solid var(--ink);border-radius:10px;cursor:pointer}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--card)}
+.seg button:focus-visible,.go:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+input[type=number]{font:16px Rubik,sans-serif;min-height:44px;width:140px;padding:8px 12px;border:2px solid var(--ink);border-radius:10px;background:var(--card);color:var(--ink)}
+details{border-top:2px dashed var(--line);padding-top:14px}
+summary{cursor:pointer;font-weight:700;min-height:32px}
+details .row{margin-top:12px}
+.file2{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.file2 label{min-height:44px;display:inline-flex;align-items:center;padding:0 14px;border:2px solid var(--ink);border-radius:10px;background:var(--frame);cursor:pointer;font-weight:500}
+.file2 input{position:absolute;width:1px;height:1px;opacity:0}
+.go{min-height:58px;font:700 22px "Pixelify Sans",monospace;letter-spacing:.02em;color:#fff;background:var(--red);border:3px solid var(--ink);border-radius:12px;
+ box-shadow:0 5px 0 var(--redd),0 5px 0 3px var(--ink);cursor:pointer;transition:transform .08s}
+.go:active{transform:translateY(3px);box-shadow:0 2px 0 var(--redd),0 2px 0 3px var(--ink)}
+.go:disabled{opacity:.45;cursor:not-allowed}
+.out{display:none;border:2px solid var(--ink);border-radius:12px;padding:14px 16px;background:var(--frame)}
+.out.show{display:block}
+.out.err{border-color:var(--red)}
+.out ul{margin:8px 0 0;padding-left:20px}
+.out li{margin:2px 0}
+.ok{color:light-dark(#2f7a1f,#8fd16a);font-weight:700}.bad{color:var(--red);font-weight:700}
+.note{margin-top:22px;font-size:14px;color:var(--soft);display:grid;gap:6px}
+.note b{color:var(--ink)}
+.dot{transition:fill .4s}.trail{stroke-dasharray:6 7;transition:stroke-dashoffset 1.2s ease,opacity .4s}
+@media (prefers-reduced-motion:reduce){.trail,.dot,.go{transition:none}}
+@media(max-width:600px){.badge{font-size:14px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+ <h1>SMW SRAM Generator</h1>
+ <p class="sub">Creates a save file (.srm) for Super Mario World ROM hacks with every level marked as beaten and every overworld event triggered, so the whole map is open and you can walk to any level. Works with standard, SA-1 and Retry/SRAM Plus hacks. The ROM itself is not modified.</p>
+
+ <div class="card">
+  <label class="drop" id="drop">
+   <svg viewBox="0 0 640 300" aria-hidden="true" id="map">
+    <rect width="640" height="300" style="fill:var(--sea)"/>
+    <g stroke-width="4" style="fill:var(--land);stroke:var(--ink)">
+     <path d="M40 210c10-70 80-110 160-100s110-60 190-55 170 25 200 80-20 120-110 125-150-10-230 0-220-10-210-50z"/>
+    </g>
+    <path d="M60 236c30 10 520 10 560-6l-6 22c-60 14-480 12-548-2z" opacity=".25" style="fill:var(--ink)"/>
+    <path id="trail" class="trail" d="M95 200 C150 150 200 205 250 160 S350 120 390 150 S480 200 530 140" fill="none" stroke-width="9" stroke-linecap="round" opacity=".25" style="stroke:var(--path)"/>
+    <g id="dots" stroke-width="4" style="stroke:var(--ink)"></g>
+    <g transform="translate(78 150)">
+     <rect x="4" y="20" width="22" height="20" rx="3" fill="#2a5fc9" stroke-width="3" style="stroke:var(--ink)"/>
+     <circle cx="15" cy="14" r="10" fill="#f3c99b" stroke-width="3" style="stroke:var(--ink)"/>
+     <path d="M3 10c2-10 22-12 25 0z" stroke-width="3" style="fill:var(--red);stroke:var(--ink)"/>
+    </g>
+   </svg>
+   <input type="file" id="rom" accept=".sfc,.smc" multiple aria-label="Choose ROM">
+   <span class="badge" id="badge">Drop a ROM here or tap</span>
+  </label>
+
+  <div class="body">
+   <div class="row">
+    <span class="lbl" id="slotL">Save slot</span>
+    <div class="seg" role="group" aria-labelledby="slotL" id="slot">
+     <button type="button" data-v="1" aria-pressed="true">File A</button>
+     <button type="button" data-v="2" aria-pressed="false">File B</button>
+     <button type="button" data-v="3" aria-pressed="false">File C</button>
+    </div>
+   </div>
+
+   <div class="row">
+    <span class="lbl" id="swL">Switch Palaces</span>
+    <div class="seg" role="group" aria-labelledby="swL" id="sw">
+     <button type="button" data-v="" aria-pressed="true">leave as is</button>
+     <button type="button" data-v="1" aria-pressed="false">all on</button>
+     <button type="button" data-v="0" aria-pressed="false">all off</button>
+    </div>
+    <p class="hint">In kaizo levels it can matter whether the switch blocks are active. If in doubt, leave as is.</p>
+   </div>
+
+   <details>
+    <summary>Advanced</summary>
+    <div class="row">
+     <label class="lbl" for="exits">Exit count</label>
+     <input type="number" id="exits" min="0" max="255" inputmode="numeric" placeholder="unchanged">
+     <p class="hint">Display only, e.g. for "41/41" on the title screen.</p>
+    </div>
+    <div class="row">
+     <span class="lbl">Use an existing save as base</span>
+     <div class="file2"><label for="base">Choose .srm</label><input type="file" id="base" accept=".srm,.sav"><span id="baseN" class="hint">none (fresh save)</span></div>
+     <p class="hint">Keeps Retry data, death counter and your map position. Single ROM only.</p>
+    </div>
+   </details>
+
+   <button class="go" id="go" disabled>Generate</button>
+   <div class="out" id="out" aria-live="polite"></div>
+  </div>
+ </div>
+
+ <div class="note">
+  <span><b>Then:</b> put the <code>.srm</code> next to the ROM with the same name (the page names it for you), start your emulator, load the file.</span>
+  <span><b>Beaten castles</b> are entered with L+R, just like the original.</span>
+  <span id="zipnote" hidden><b>Inside Claude</b> saves come as a .zip, since .srm can't be downloaded directly here. Just unzip it.</span>
+ </div>
+</div>
+
+<script>
+// SMW Full-Unlock core (port of smw_unlock.py)
+const SMW = (() => {
+  const DATA_LEN = 0x8D, OFF_EVENTS = 0x60, OFF_PLAYER = 0x6F, OFF_SWITCH = 0x85, OFF_EXITS = 0x8C;
+  class Unsupported extends Error {}
+  const w16 = (b, i = 0) => b[i] | (b[i + 1] << 8);
+  const w24 = (b, i = 0) => b[i] | (b[i + 1] << 8) | (b[i + 2] << 16);
+
+  function loadRom(buf) {
+    let d = new Uint8Array(buf);
+    if (d.length % 0x8000 === 512) d = d.subarray(512);
+    if (d.length < 0x10000) throw new Unsupported('file too small to be a SNES ROM');
+    return d;
+  }
+  const isSa1 = d => d[0x7FD5] === 0x23;
+  function snes2pc(addr, sa1) {
+    const bank = addr >>> 16, off = addr & 0xFFFF;
+    if (sa1 && bank >= 0xC0) return ((bank - 0xC0) << 16) | off;
+    if (off < 0x8000) throw new Unsupported('not a ROM address');
+    return (bank & 0x7F) * 0x8000 + (off - 0x8000);
+  }
+  function rd(d, addr, n, sa1) {
+    const p = snes2pc(addr, sa1);
+    if (p + n > d.length) throw new Unsupported('address outside the ROM');
+    return d.subarray(p, p + n);
+  }
+  function sram2off(addr) {
+    const bank = (addr >>> 16) & 0x7F, off = addr & 0xFFFF;
+    if (bank >= 0x70 && bank <= 0x7D && off < 0x8000) return (bank - 0x70) * 0x8000 + off;
+    if (bank >= 0x40 && bank <= 0x4F) return (bank - 0x40) * 0x10000 + off;
+    throw new Unsupported('unknown SRAM region');
+  }
+  const find = (a, pat, from = 0) => {
+    outer: for (let i = from; i <= a.length - pat.length; i++) {
+      for (let j = 0; j < pat.length; j++) if (a[i + j] !== pat[j]) continue outer;
+      return i;
+    }
+    return -1;
+  };
+  const rfind = (a, v, end) => { for (let i = end - 1; i >= 0; i--) if (a[i] === v) return i; return -1; };
+
+  function detect(d) {
+    const sa1 = isSa1(d);
+    const info = { sa1, sramKB: d[0x7FD8] < 12 ? 1 << d[0x7FD8] : 0 };
+    const head = rd(d, 0x009BC9, 0x30, sa1);
+    const loop = rd(d, 0x009BDE, 0x2C, sa1);
+    if (loop[0] === 0xB9 && loop[3] === 0x9F && loop[0x12] === 0xC0 && loop[0x19] === 0xA9) {
+      const sel = rd(d, 0x009BCF, 7, sa1);
+      if (sel[0] !== 0xBD) throw new Unsupported('unknown file select table');
+      const hiT = w16(sel, 1);
+      const loT = (sel[3] === 0xEB && sel[4] === 0xBD) ? w16(sel, 5) : hiT + 3;
+      const hi = rd(d, hiT, 3, sa1), lo = rd(d, loT, 3, sa1);
+      const size = w16(loop, 0x13), konst = w16(loop, 0x1A);
+      const bk = rd(d, 0x009C06, 4, sa1);
+      if (bk[0] !== 0x8A || bk[1] !== 0x69) throw new Unsupported('unknown backup layout');
+      if (size !== DATA_LEN) throw new Unsupported('unusual save size');
+      return Object.assign(info, {
+        kind: 'checksum', base: w24(loop, 4), size, konst, backup: size + w16(bk, 2),
+        files: [0, 1, 2].map(i => (hi[i] << 8) | lo[i]),
+        hooked: head.subarray(0, 12).includes(0x5C)
+      });
+    }
+    const bi = find(head, [0xA9, 0xEF, 0xBE]);
+    if (bi >= 0 && head[0] === 0xA9 && head[2] === 0x8D && head[3] === 0x14 && head[4] === 0x43) {
+      const ft = rfind(head, 0xBF, bi);
+      const ftab = w24(head, ft + 1);
+      if (head[bi + 3] !== 0x9F) throw new Unsupported('unknown marker layout');
+      const mbase = w24(head, bi + 4);
+      if (head[bi + 7] !== 0x20) throw new Unsupported('DMA save routine not found');
+      const r = rd(d, w16(head, bi + 8), 0x30, sa1);
+      const t = r.indexOf(0xBF), tab = w24(r, t + 1);
+      const c = r.indexOf(0xE0), cnt = Math.floor(w16(r, c + 1) / 5);
+      let off = 0, dataOff = null, total = 0;
+      for (let k = 0; k < cnt; k++) {
+        const e = rd(d, tab + 5 * k, 5, sa1);
+        const wram = e[0] | (e[1] << 8) | (e[2] << 16), sz = e[3] | (e[4] << 8);
+        if (wram === 0x7E1EA2 && sz >= DATA_LEN) dataOff = off;
+        off += sz;
+      }
+      total = off;
+      if (dataOff === null) throw new Unsupported('$1EA2 block missing from DMA save');
+      return Object.assign(info, {
+        kind: 'beef', base: head[1] << 16, marker: mbase, dataOff, total,
+        files: [0, 1, 2].map(k => w16(rd(d, ftab + 2 * k, 2, sa1)))
+      });
+    }
+    throw new Unsupported('custom/unknown save system');
+  }
+
+  const sum = b => b.reduce((a, x) => a + x, 0);
+  function initBuffer(d, sa1) {
+    const buf = new Uint8Array(DATA_LEN);
+    buf.set(rd(d, 0x009EF0, 22, sa1), OFF_PLAYER);
+    return buf;
+  }
+  function unlock(buf, o) {
+    for (let i = 0; i < 96; i++) {
+      let b = (buf[i] | 0x80) & ~0x40;
+      if (!o.keepDirs) b |= 0x0F;
+      buf[i] = b & 0xFF;
+    }
+    for (let i = 0; i < 15; i++) buf[OFF_EVENTS + i] = 0xFF;
+    if (o.switches === 0 || o.switches === 1) for (let i = 0; i < 4; i++) buf[OFF_SWITCH + i] = o.switches;
+    if (Number.isInteger(o.exits)) buf[OFF_EXITS] = o.exits & 0xFF;
+  }
+  function grow(srm, need) {
+    if (srm.length >= need) return srm;
+    const n = new Uint8Array(need); n.set(srm); return n;
+  }
+
+  function build(romBuf, opts = {}) {
+    const o = Object.assign({ slot: 1, switches: null, exits: null, keepDirs: false, base: null }, opts);
+    const d = loadRom(romBuf), sa1 = isSa1(d), info = detect(d);
+    const size = Math.max(1024, info.sramKB * 1024);
+    let srm = o.base ? grow(new Uint8Array(o.base), size) : new Uint8Array(size);
+    const slot = o.slot - 1, notes = [];
+    let fresh = false;
+    if (info.kind === 'checksum') {
+      const main = sram2off(info.base) + info.files[slot];
+      const copies = [main, main + info.backup];
+      srm = grow(srm, copies[1] + DATA_LEN + 2);
+      let buf = null;
+      for (const c of copies) {
+        const blk = srm.slice(c, c + DATA_LEN), ck = w16(srm, c + DATA_LEN);
+        if (((sum(blk) + ck) & 0xFFFF) === info.konst) { buf = blk; break; }
+      }
+      if (!buf) { buf = initBuffer(d, sa1); fresh = true; }
+      unlock(buf, o);
+      const ck = (info.konst - sum(buf)) & 0xFFFF;
+      for (const c of copies) { srm.set(buf, c); srm[c + DATA_LEN] = ck & 0xFF; srm[c + DATA_LEN + 1] = ck >> 8; }
+    } else {
+      const f = sram2off(info.base) + info.files[slot];
+      const mk = f + (info.marker - (info.base - 2)) - 2;
+      const at = f + info.dataOff;
+      srm = grow(srm, f + info.total);
+      let buf;
+      if (w16(srm, mk) === 0xBEEF) buf = srm.slice(at, at + DATA_LEN);
+      else { buf = initBuffer(d, sa1); fresh = true; }
+      unlock(buf, o);
+      srm.set(buf, at); srm[mk] = 0xEF; srm[mk + 1] = 0xBE;
+    }
+    if (fresh) notes.push('slot was empty, using the start position from the ROM');
+    return { srm, info, notes };
+  }
+
+  function describe(info) {
+    const parts = [];
+    if (info.kind === 'checksum') {
+      parts.push(info.sa1 ? 'SA-1 hack' : 'standard save format');
+      if (info.hooked) parts.push('with Retry/SRAM Plus');
+    } else parts.push('DMA save with $BEEF marker');
+    return parts.join(', ');
+  }
+
+  // minimal store-only ZIP
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = b => { let c = 0xFFFFFFFF; for (const x of b) c = CRC[(c ^ x) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  function zip(files) {
+    const enc = new TextEncoder(), chunks = [], central = [];
+    let off = 0;
+    const u16 = v => [v & 255, (v >>> 8) & 255], u32 = v => [v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255];
+    for (const f of files) {
+      const name = enc.encode(f.name), crc = crc32(f.data), n = f.data.length;
+      const local = Uint8Array.from([...u32(0x04034b50), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(n), ...u32(n), ...u16(name.length), ...u16(0)]);
+      chunks.push(local, name, f.data);
+      central.push(Uint8Array.from([...u32(0x02014b50), ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(n), ...u32(n), ...u16(name.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(off)]), name);
+      off += local.length + name.length + n;
+    }
+    const cdSize = central.reduce((a, c) => a + c.length, 0);
+    const end = Uint8Array.from([...u32(0x06054b50), ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length), ...u32(cdSize), ...u32(off), ...u16(0)]);
+    return new Blob([...chunks, ...central, end], { type: 'application/zip' });
+  }
+
+  return { build, detect, describe, loadRom, zip, Unsupported };
+})();
+if (typeof module !== 'undefined') module.exports = SMW;
+
+</script>
+<script>
+{
+ const $ = id => document.getElementById(id);
+ const rom = $('rom'), base = $('base'), go = $('go'), out = $('out'), badge = $('badge'), drop = $('drop');
+ let roms = [], baseBuf = null, dl = null;
+ const pts = [[95,200],[175,168],[250,160],[320,128],[390,150],[460,178],[530,140]];
+ const dots = $('dots');
+ const drawDots = beaten => { dots.innerHTML = pts.map(([x,y]) => `<circle class="dot" cx="${x}" cy="${y}" r="13" style="fill:${beaten ? 'var(--red)' : '#f2d23c'}"/>`).join(''); };
+ drawDots(false);
+ const trail = $('trail');
+ const reveal = on => { trail.style.opacity = on ? 1 : .25; drawDots(on); };
+
+ function seg(id) {
+  const g = $(id); let val = g.querySelector('[aria-pressed=true]').dataset.v;
+  g.addEventListener('click', e => {
+   const b = e.target.closest('button'); if (!b) return;
+   g.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+   val = b.dataset.v;
+  });
+  return () => val;
+ }
+ const slot = seg('slot'), sw = seg('sw');
+
+ function setRoms(list) {
+  roms = [...list].filter(f => /\.(sfc|smc)$/i.test(f.name));
+  reveal(false); out.className = 'out';
+  badge.textContent = roms.length === 0 ? 'Drop a ROM here or tap' : roms.length === 1 ? roms[0].name : `${roms.length} ROMs selected`;
+  go.disabled = roms.length === 0;
+  go.textContent = roms.length > 1 ? `Generate (${roms.length})` : 'Generate';
+ }
+ rom.addEventListener('change', () => setRoms(rom.files));
+ ['dragenter','dragover'].forEach(t => drop.addEventListener(t, e => { e.preventDefault(); drop.classList.add('over'); }));
+ ['dragleave','drop'].forEach(t => drop.addEventListener(t, () => drop.classList.remove('over')));
+ drop.addEventListener('drop', e => { e.preventDefault(); setRoms(e.dataTransfer.files); });
+ base.addEventListener('change', async () => {
+  const f = base.files[0]; baseBuf = f ? new Uint8Array(await f.arrayBuffer()) : null;
+  $('baseN').textContent = f ? f.name : 'none (fresh save)';
+ });
+
+ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ const stem = n => n.replace(/\.(sfc|smc)$/i, '');
+
+ function localSave(name, blob) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+ }
+
+ if (window.claude && claude.use) claude.use('downloads').then(n => { dl = n; if (n) $('zipnote').hidden = false; }).catch(() => {});
+
+ go.addEventListener('click', async () => {
+  const exitsV = $('exits').value.trim();
+  const opts = { slot: +slot(), switches: sw() === '' ? null : +sw(), exits: exitsV === '' ? null : Math.max(0, Math.min(255, parseInt(exitsV, 10))) };
+  if (roms.length === 1 && baseBuf) opts.base = baseBuf;
+  const done = [], fail = [];
+  for (const f of roms) {
+   try {
+    const r = SMW.build(await f.arrayBuffer(), opts);
+    done.push({ name: stem(f.name) + '.srm', data: r.srm, how: SMW.describe(r.info), notes: r.notes });
+   } catch (e) { fail.push({ name: f.name, why: e instanceof SMW.Unsupported ? e.message : 'not a readable SNES ROM' }); }
+  }
+  let html = '';
+  if (done.length) html += `<span class="ok">${done.length === 1 ? 'Save created' : done.length + ' saves created'}</span><ul>` +
+   done.map(d => `<li>${esc(d.name)}: ${esc(d.how)}${d.notes.length ? ' · ' + esc(d.notes.join(', ')) : ''}</li>`).join('') + '</ul>';
+  if (fail.length) html += `<span class="bad">Not supported</span><ul>` + fail.map(f => `<li>${esc(f.name)}: ${esc(f.why)}</li>`).join('') + '</ul>';
+  out.innerHTML = html; out.className = 'out show' + (done.length ? '' : ' err');
+  if (!done.length) return;
+  reveal(true);
+  const single = done.length === 1;
+  const zipName = single ? done[0].name.replace(/\.srm$/, '_save.zip') : 'smw_sram_saves.zip';
+  try {
+   if (dl) {
+    await dl.save({ filename: zipName, data: SMW.zip(done) });
+   } else if (single) {
+    localSave(done[0].name, new Blob([done[0].data]));
+   } else {
+    localSave(zipName, SMW.zip(done));
+   }
+  } catch (e) {
+   const msg = e && e.code === 'declined' ? 'Download cancelled. Just hit Generate again.' : 'Download did not work here. Open the page in a browser and try again.';
+   out.insertAdjacentHTML('beforeend', `<p class="hint">${esc(msg)}</p>`);
+  }
+ });
+}
+</script>
+</body>
+</html>
