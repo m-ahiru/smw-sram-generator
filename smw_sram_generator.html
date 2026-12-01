@@ -207,16 +207,18 @@ const SMW = (() => {
       const t = r.indexOf(0xBF), tab = w24(r, t + 1);
       const c = r.indexOf(0xE0), cnt = Math.floor(w16(r, c + 1) / 5);
       let off = 0, dataOff = null, total = 0;
+      const entries = [];
       for (let k = 0; k < cnt; k++) {
         const e = rd(d, tab + 5 * k, 5, sa1);
         const wram = e[0] | (e[1] << 8) | (e[2] << 16), sz = e[3] | (e[4] << 8);
         if (wram === 0x7E1EA2 && sz >= DATA_LEN) dataOff = off;
+        entries.push([wram, sz]);
         off += sz;
       }
       total = off;
       if (dataOff === null) throw new Unsupported('$1EA2 block missing from DMA save');
       return Object.assign(info, {
-        kind: 'beef', base: head[1] << 16, marker: mbase, dataOff, total,
+        kind: 'beef', base: head[1] << 16, marker: mbase, dataOff, total, entries,
         files: [0, 1, 2].map(k => w16(rd(d, ftab + 2 * k, 2, sa1)))
       });
     }
@@ -242,6 +244,103 @@ const SMW = (() => {
   function grow(srm, need) {
     if (srm.length >= need) return srm;
     const n = new Uint8Array(need); n.set(srm); return n;
+  }
+
+
+  // ---------- Zusatzdaten (Retry usw.)
+  const CP_SIZE = 0xC0;
+  function cpDefaults() {
+    const t = new Uint8Array(CP_SIZE);
+    for (let i = 0; i < 96; i++) { const v = i === 0 ? 0xC5 : (i < 0x25 ? i : i + 0xDC); t[2 * i] = v & 0xFF; t[2 * i + 1] = v >> 8; }
+    return t;
+  }
+  const dflt = sz => sz === CP_SIZE ? cpDefaults() : new Uint8Array(sz);
+  function findP(b, pat, start = 0) {
+    outer: for (let i = start; i <= b.length - pat.length; i++) {
+      for (let j = 0; j < pat.length; j++) if (pat[j] !== null && b[i + j] !== pat[j]) continue outer;
+      return i;
+    }
+    return -1;
+  }
+  function extraRegions(d, info) {
+    const sa1 = info.sa1, none = [[], [], []];
+    if (info.kind === 'beef') {
+      return info.files.map(fo => {
+        const f = sram2off(info.base) + fo; let o = 0; const L = [];
+        for (const [wram, sz] of info.entries) {
+          if (!(wram === 0x7E1EA2 && o === info.dataOff)) L.push([f + o, sz, dflt(sz)]);
+          o += sz;
+        }
+        return L;
+      });
+    }
+    const h = rd(d, 0x009BC9, 16, sa1);
+    let tgt = null;
+    for (let i = 0; i < 14; i++) if (h[i] === 0x5C) { tgt = w24(h, i + 1); break; }
+    if (tgt === null) return none;
+    const bank = tgt & 0xFF0000, c = rd(d, tgt, 0x80, sa1);
+    let i = findP(c, [0xB9, null, null, 0x85, 0x0D]);
+    if (i >= 0) {
+      const j = findP(c, [0xB9, null, null, 0x85, 0x0B]), k = findP(c, [0xBD, null, null, 0xF0]);
+      if (j < 0 || k < 0) return none;
+      const bt = bank | w16(c, i + 1), ot = bank | w16(c, j + 1), et = bank | w16(c, k + 1);
+      const ents = [];
+      for (let x = 0; x < 0x200; x += 8) { const e = rd(d, et + x, 8, sa1), sz = w16(e); if (!sz) break; ents.push([sz, w24(e, 5)]); }
+      return [0, 1, 2].map(s => {
+        const ba = rd(d, bt + s, 1, sa1)[0], fo = w16(rd(d, ot + 2 * s, 2, sa1));
+        return ents.map(([sz, dst]) => [sram2off((((dst & 0xFFFF) + fo) & 0xFFFF) | ((((dst >>> 16) + ba) & 0xFF) << 16)), sz, dflt(sz)]);
+      });
+    }
+    let k = findP(c, [0xBD, null, null, 0x85, 0x00]), et;
+    const kl = findP(c, [0xBF, null, null, null, 0x85, 0x00]);
+    if (kl >= 0 && (k < 0 || kl < k)) { k = kl; et = w24(c, k + 1); }
+    else if (k >= 0) et = bank | w16(c, k + 1);
+    const m = findP(c, [0x54, null, null]);
+    if (k < 0 || m < 0) return none;
+    const sbank = c[m + 1];
+    i = findP(c, [0xA9, null, 0x00, 0x85, 0x06]);
+    let cnt;
+    if (i >= 0 && i < k) cnt = Math.floor(c[i + 1] / 5);
+    else { const q = findP(c, [0xE0, null, 0x00], m); cnt = q >= 0 ? Math.floor(c[q + 1] / 5) : 0; }
+    let offs = null;
+    for (let jj = 0; jj < k; jj++) {
+      if (c[jj] !== 0x20) continue;
+      const r = rd(d, bank | w16(c, jj + 1), 24, sa1), q = findP(r, [0x29, 0xFF, 0x00, 0x0A, 0xAA]);
+      if (q < 0) continue;
+      let ot;
+      if (r[q + 5] === 0xBD) ot = bank | w16(r, q + 6);
+      else if (r[q + 5] === 0xBF) ot = w24(r, q + 6);
+      else continue;
+      offs = [0, 1, 2].map(s => w16(rd(d, ot + 2 * s, 2, sa1))); break;
+    }
+    if (!offs || !cnt) return none;
+    const sizes = []; for (let n = 0; n < cnt; n++) sizes.push(w16(rd(d, et + 5 * n + 3, 2, sa1)));
+    const blob = rd(d, et + 5 * cnt, sizes.reduce((a, b) => a + b, 0), sa1);
+    return offs.map(fo => {
+      let o = fo, b = 0; const L = [];
+      for (const sz of sizes) {
+        let part = blob.slice(b, b + sz);
+        if (sz === CP_SIZE) {
+          let ok = true;
+          for (let q = 1; q < 96; q++) if (w16(part, 2 * q) !== (q < 0x25 ? q : q + 0xDC)) { ok = false; break; }
+          if (!ok) part = cpDefaults();
+          const c0 = cpDefaults(); part[0] = c0[0]; part[1] = c0[1];
+        }
+        L.push([sram2off((sbank << 16) | o), sz, part]);
+        o += sz; b += sz;
+      }
+      return L;
+    });
+  }
+  function applyExtras(srm, regions, fresh) {
+    let repaired = 0;
+    for (const [off, sz, dv] of regions) {
+      srm = grow(srm, off + sz);
+      const empty = srm.subarray(off, off + sz).every(x => x === 0);
+      if (fresh) srm.set(dv, off);
+      else if (sz === CP_SIZE && empty) { srm.set(dv, off); repaired++; }
+    }
+    return { srm, repaired };
   }
 
   function build(romBuf, opts = {}) {
@@ -276,6 +375,9 @@ const SMW = (() => {
       srm.set(buf, at); srm[mk] = 0xEF; srm[mk + 1] = 0xBE;
     }
     if (fresh) notes.push('slot was empty, using the start position from the ROM');
+    const regions = extraRegions(d, info)[slot];
+    const ex = applyExtras(srm, regions, fresh); srm = ex.srm;
+    if (regions.length) notes.push(fresh ? 'Retry data initialized' : ex.repaired ? 'Retry checkpoints repaired' : 'Retry data kept from base save');
     return { srm, info, notes };
   }
 
